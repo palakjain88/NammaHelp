@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import hmac
 import os
@@ -9,7 +10,7 @@ import random
 import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 DB_PATH = Path(__file__).resolve().parent / "nammahelp.db"
 TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -25,11 +26,25 @@ CLOSED_STATUSES = {"Resolved", "Closed"}
 
 
 def _get_connection(db_path: str | os.PathLike[str] = DB_PATH) -> sqlite3.Connection:
-    """Create a SQLite connection with Row factory and foreign keys enabled."""
-    conn = sqlite3.connect(str(db_path))
+    """Create a SQLite connection with Row factory, timeout, and foreign keys enabled."""
+    conn = sqlite3.connect(str(db_path), timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
+
+
+@contextmanager
+def _db_session(db_path: str | os.PathLike[str] = DB_PATH) -> Iterator[sqlite3.Connection]:
+    """Context manager that commits on clean exit, rolls back on error, and always closes."""
+    conn = _get_connection(db_path)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def _calculate_sla_deadline(created_at: datetime, priority: str) -> str:
@@ -86,7 +101,7 @@ DEFAULT_OFFICER_ROSTER = [
 
 def init_db(db_path: str | os.PathLike[str] = DB_PATH) -> None:
     """Initialize SQLite tables, immutability triggers, and seed data if empty."""
-    with _get_connection(db_path) as conn:
+    with _db_session(db_path) as conn:
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (
@@ -99,6 +114,7 @@ def init_db(db_path: str | os.PathLike[str] = DB_PATH) -> None:
             CREATE TABLE IF NOT EXISTS complaints (
                 tracking_id TEXT PRIMARY KEY,
                 citizen_name TEXT,
+                citizen_email TEXT DEFAULT '',
                 phone TEXT,
                 location TEXT,
                 incident_date TEXT,
@@ -126,7 +142,7 @@ def init_db(db_path: str | os.PathLike[str] = DB_PATH) -> None:
             """
         )
 
-        # Migrate existing DBs that predate the assigned_officer column
+        # Migrate existing DBs that predate assigned_officer or citizen_email
         columns = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(complaints)").fetchall()
@@ -137,6 +153,10 @@ def init_db(db_path: str | os.PathLike[str] = DB_PATH) -> None:
                 "ALTER TABLE complaints ADD COLUMN assigned_officer TEXT DEFAULT 'Unassigned';"
             )
             migrated_officer_col = True
+        if "citizen_email" not in columns:
+            conn.execute(
+                "ALTER TABLE complaints ADD COLUMN citizen_email TEXT DEFAULT '';"
+            )
 
         # Always refresh update trigger so assigned_officer is permitted alongside verified_bns and status
         conn.executescript(
@@ -149,6 +169,7 @@ def init_db(db_path: str | os.PathLike[str] = DB_PATH) -> None:
             WHEN (
                 OLD.tracking_id IS NOT NEW.tracking_id OR
                 OLD.citizen_name IS NOT NEW.citizen_name OR
+                OLD.citizen_email IS NOT NEW.citizen_email OR
                 OLD.phone IS NOT NEW.phone OR
                 OLD.location IS NOT NEW.location OR
                 OLD.incident_date IS NOT NEW.incident_date OR
@@ -505,6 +526,7 @@ def add_complaint(
     ai_category: str,
     bns_ipc_code: str,
     priority: str,
+    citizen_email: str = "",
     db_path: str | os.PathLike[str] = DB_PATH,
 ) -> str:
     """Insert a new immutable citizen complaint, log initial audit entry, and return tracking_id."""
@@ -520,20 +542,22 @@ def add_complaint(
     status = "Submitted"
     verified_bns = "Pending Verification"
     assigned_officer = "Unassigned"
+    clean_email = (citizen_email or "").strip().lower()
 
-    with _get_connection(db_path) as conn:
+    with _db_session(db_path) as conn:
         tracking_id = _generate_unique_tracking_id(conn)
         conn.execute(
             """
             INSERT INTO complaints (
-                tracking_id, citizen_name, phone, location, incident_date,
+                tracking_id, citizen_name, citizen_email, phone, location, incident_date,
                 raw_text, formal_text, ai_summary, ai_category, bns_ipc_code,
                 verified_bns, priority, sla_deadline, status, created_at, assigned_officer
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 tracking_id,
                 citizen_name.strip(),
+                clean_email,
                 phone.strip(),
                 location.strip(),
                 incident_date.strip(),
@@ -571,7 +595,7 @@ def get_all_complaints(db_path: str | os.PathLike[str] = DB_PATH) -> list[dict[s
     init_db(db_path)
     now_str = datetime.now().strftime(TIMESTAMP_FORMAT)
 
-    with _get_connection(db_path) as conn:
+    with _db_session(db_path) as conn:
         rows = conn.execute(
             """
             SELECT *
@@ -594,6 +618,31 @@ def get_all_complaints(db_path: str | os.PathLike[str] = DB_PATH) -> list[dict[s
     return [dict(row) for row in rows]
 
 
+def get_complaints_by_citizen(
+    email: str,
+    db_path: str | os.PathLike[str] = DB_PATH,
+) -> list[dict[str, Any]]:
+    """Return complaints filed by a given citizen email, ordered newest first."""
+    clean_email = (email or "").strip().lower()
+    if not clean_email:
+        return []
+
+    init_db(db_path)
+    with _db_session(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT *
+            FROM complaints
+            WHERE LOWER(COALESCE(citizen_email, '')) = ?
+               OR LOWER(citizen_name) LIKE ?
+            ORDER BY created_at DESC
+            """,
+            (clean_email, f"%({clean_email})%"),
+        ).fetchall()
+
+    return [dict(row) for row in rows]
+
+
 def get_complaint_by_id(
     tracking_id: str,
     db_path: str | os.PathLike[str] = DB_PATH,
@@ -605,7 +654,7 @@ def get_complaint_by_id(
     init_db(db_path)
     clean_id = tracking_id.strip().upper()
 
-    with _get_connection(db_path) as conn:
+    with _db_session(db_path) as conn:
         complaint_row = conn.execute(
             "SELECT * FROM complaints WHERE UPPER(tracking_id) = ?",
             (clean_id,),
@@ -646,7 +695,7 @@ def police_verify_and_update(
     clean_officer = (officer_name or "Duty Officer").strip()
     clean_finding = (finding_text or "").strip()
 
-    with _get_connection(db_path) as conn:
+    with _db_session(db_path) as conn:
         existing = conn.execute(
             "SELECT tracking_id, assigned_officer FROM complaints WHERE UPPER(tracking_id) = ?",
             (clean_id,),
@@ -687,7 +736,7 @@ def police_verify_and_update(
 def get_police_officers(db_path: str | os.PathLike[str] = DB_PATH) -> list[str]:
     """Return an ordered list of available officers combining default roster and registered police users."""
     init_db(db_path)
-    with _get_connection(db_path) as conn:
+    with _db_session(db_path) as conn:
         db_officers = [
             row["full_name"]
             for row in conn.execute(
@@ -716,7 +765,7 @@ def get_monthly_and_officer_stats(db_path: str | os.PathLike[str] = DB_PATH) -> 
     init_db(db_path)
     current_month = datetime.now().strftime("%Y-%m")
 
-    with _get_connection(db_path) as conn:
+    with _db_session(db_path) as conn:
         monthly_total = conn.execute(
             "SELECT COUNT(*) FROM complaints WHERE substr(created_at, 1, 7) = ?",
             (current_month,),
@@ -804,7 +853,7 @@ def register_user(
     role = determine_role_from_email(clean_email)
     pw_hash = hash_password(password)
 
-    with _get_connection(db_path) as conn:
+    with _db_session(db_path) as conn:
         existing = conn.execute(
             "SELECT 1 FROM users WHERE email = ?",
             (clean_email,),
@@ -838,7 +887,7 @@ def authenticate_user(
         return None
 
     init_db(db_path)
-    with _get_connection(db_path) as conn:
+    with _db_session(db_path) as conn:
         row = conn.execute(
             "SELECT email, full_name, password_hash, role FROM users WHERE email = ?",
             (clean_email,),
@@ -849,6 +898,32 @@ def authenticate_user(
 
     expected_hash = hash_password(password)
     if not hmac.compare_digest(row["password_hash"], expected_hash):
+        return None
+
+    return {
+        "email": row["email"],
+        "full_name": row["full_name"],
+        "role": row["role"],
+    }
+
+
+def get_user_by_email(
+    email: str,
+    db_path: str | os.PathLike[str] = DB_PATH,
+) -> dict[str, str] | None:
+    """Return non-sensitive user profile dict for session restoration by email, or None."""
+    clean_email = (email or "").strip().lower()
+    if not clean_email:
+        return None
+
+    init_db(db_path)
+    with _db_session(db_path) as conn:
+        row = conn.execute(
+            "SELECT email, full_name, role FROM users WHERE email = ?",
+            (clean_email,),
+        ).fetchone()
+
+    if not row:
         return None
 
     return {
