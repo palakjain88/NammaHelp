@@ -223,6 +223,11 @@ def init_db(db_path: str | os.PathLike[str] = DB_PATH) -> None:
         if user_count == 0:
             _seed_default_users(conn)
 
+
+def seed_sample_complaints(db_path: str | os.PathLike[str] = DB_PATH) -> None:
+    """Explicitly seed sample Bengaluru complaints into an empty database (not called by init_db)."""
+    init_db(db_path)
+    with _db_session(db_path) as conn:
         row_count = conn.execute("SELECT COUNT(*) FROM complaints").fetchone()[0]
         if row_count == 0:
             _seed_initial_complaints(conn)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import re
+import secrets
 from datetime import date, datetime
 from typing import Any
 
@@ -13,7 +14,7 @@ import streamlit as st
 import database as db
 import ml_engine as ml
 
-POLICE_STATUS_OPTIONS = ["Submitted", "Under Investigation", "Action Taken", "Closed"]
+POLICE_STATUS_OPTIONS = ["Open", "In Progress", "Resolved"]
 
 st.set_page_config(
     page_title="NammaHelp — Citizen & Police Triage Portal",
@@ -24,7 +25,7 @@ st.set_page_config(
 
 
 def _inject_custom_css() -> None:
-    """Inject modern law-enforcement dashboard CSS styling."""
+    """Inject calm, realistic civic public-service CSS styling."""
     st.markdown(
         """
         <style>
@@ -32,22 +33,97 @@ def _inject_custom_css() -> None:
         #MainMenu {visibility: hidden;}
         footer {visibility: hidden;}
         [data-testid="stDeployButton"] {display: none;}
-        header[data-testid="stHeader"] {background: transparent;}
+        header[data-testid="stHeader"] {
+            background: transparent !important;
+            height: 2.75rem;
+        }
+
+        html, body, [data-testid="stAppViewContainer"], .main {
+            background-color: #F7F7F5;
+            color: #1F2937;
+        }
+
+        [data-testid="stSidebar"] {
+            background-color: #EFECE6;
+            border-right: 1px solid #E5E7EB;
+        }
+        [data-testid="stSidebar"] p,
+        [data-testid="stSidebar"] span,
+        [data-testid="stSidebar"] label,
+        [data-testid="stSidebar"] div {
+            color: #1F2937;
+        }
+        [data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {
+            color: #6B7280;
+        }
 
         div.block-container {
-            padding-top: 0.7rem;
-            padding-bottom: 0.9rem;
+            padding-top: 3.5rem !important;
+            padding-bottom: 1.5rem !important;
             max-width: 1380px;
         }
 
-        /* Top styled law-enforcement banner */
+        h1, h2, h3, h4 {
+            color: #2B4C7E;
+        }
+        [data-testid="stCaptionContainer"] p {
+            color: #6B7280;
+        }
+
+        /* Primary & secondary buttons */
+        button[kind="primary"],
+        button[data-testid="baseButton-primary"],
+        [data-testid="stFormSubmitButton"] button[kind="primary"] {
+            background-color: #2B4C7E !important;
+            border: 1px solid #2B4C7E !important;
+            color: #FFFFFF !important;
+            border-radius: 6px !important;
+            box-shadow: none !important;
+            font-weight: 600 !important;
+        }
+        button[kind="primary"]:hover,
+        button[data-testid="baseButton-primary"]:hover,
+        [data-testid="stFormSubmitButton"] button[kind="primary"]:hover {
+            background-color: #1E3A5F !important;
+            border-color: #1E3A5F !important;
+            color: #FFFFFF !important;
+        }
+        button[kind="secondary"],
+        button[data-testid="baseButton-secondary"] {
+            background-color: #FFFFFF !important;
+            border: 1px solid #E5E7EB !important;
+            color: #1F2937 !important;
+            border-radius: 6px !important;
+            box-shadow: none !important;
+            font-weight: 600 !important;
+        }
+        button[kind="secondary"]:hover,
+        button[data-testid="baseButton-secondary"]:hover {
+            background-color: #EFECE6 !important;
+            border-color: #2B4C7E !important;
+            color: #2B4C7E !important;
+        }
+
+        /* Inputs, textareas, and selectboxes */
+        input, textarea, [data-baseweb="select"] > div {
+            border-radius: 6px !important;
+            border-color: #E5E7EB !important;
+            background-color: #FFFFFF !important;
+            color: #1F2937 !important;
+        }
+        input:focus, textarea:focus {
+            border-color: #2B4C7E !important;
+            box-shadow: 0 0 0 1px #2B4C7E !important;
+        }
+
+        /* Top civic header banner (flat, calm administrative style) */
         .nh-banner {
-            background: linear-gradient(135deg, #0b1324 0%, #15233c 55%, #1d3557 100%);
-            border: 1px solid rgba(56, 189, 248, 0.28);
-            border-radius: 12px;
-            padding: 0.7rem 1.2rem;
-            margin-bottom: 0.65rem;
-            box-shadow: 0 8px 20px rgba(15, 23, 42, 0.2);
+            background-color: #FFFFFF;
+            border: 1px solid #E5E7EB;
+            border-left: 5px solid #2B4C7E;
+            border-radius: 6px;
+            padding: 0.75rem 1.2rem;
+            margin-bottom: 0.7rem;
             display: flex;
             justify-content: space-between;
             align-items: center;
@@ -55,7 +131,7 @@ def _inject_custom_css() -> None:
             flex-wrap: wrap;
         }
         .nh-banner-title {
-            color: #f8fafc;
+            color: #2B4C7E;
             font-size: 1.24rem;
             font-weight: 700;
             letter-spacing: -0.015em;
@@ -63,19 +139,19 @@ def _inject_custom_css() -> None:
             margin: 0;
         }
         .nh-banner-sub {
-            color: #cbd5e1;
+            color: #6B7280;
             font-size: 0.84rem;
             margin: 0.16rem 0 0 0;
         }
         .nh-banner-pill {
-            background: rgba(56, 189, 248, 0.16);
-            color: #7dd3fc;
-            border: 1px solid rgba(125, 211, 252, 0.38);
-            border-radius: 999px;
+            background-color: #EFECE6;
+            color: #2B4C7E;
+            border: 1px solid #E5E7EB;
+            border-radius: 6px;
             padding: 0.3rem 0.8rem;
             font-size: 0.74rem;
             font-weight: 700;
-            letter-spacing: 0.06em;
+            letter-spacing: 0.05em;
             white-space: nowrap;
         }
 
@@ -87,161 +163,146 @@ def _inject_custom_css() -> None:
             margin: 0.25rem 0 0.75rem 0;
         }
         .nh-kpi-card {
-            background: linear-gradient(155deg, #0f172a 0%, #1e293b 100%);
-            border: 1px solid rgba(148, 163, 184, 0.24);
-            border-top: 3px solid #38bdf8;
-            border-radius: 11px;
+            background-color: #FFFFFF;
+            border: 1px solid #E5E7EB;
+            border-top: 3px solid #2B4C7E;
+            border-radius: 6px;
             padding: 0.68rem 0.9rem;
-            box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
             display: flex;
             flex-direction: column;
             justify-content: space-between;
             min-height: 76px;
         }
-        .nh-kpi-card.accent-critical { border-top-color: #ef4444; }
-        .nh-kpi-card.accent-amber { border-top-color: #f59e0b; }
-        .nh-kpi-card.accent-emerald { border-top-color: #10b981; }
-        .nh-kpi-card.accent-sky { border-top-color: #38bdf8; }
-        .nh-kpi-card.accent-slate { border-top-color: #94a3b8; }
+        .nh-kpi-card.accent-critical { border-top-color: #991B1B; }
+        .nh-kpi-card.accent-amber { border-top-color: #92400E; }
+        .nh-kpi-card.accent-emerald { border-top-color: #166534; }
+        .nh-kpi-card.accent-sky { border-top-color: #2B4C7E; }
+        .nh-kpi-card.accent-slate { border-top-color: #6B7280; }
 
         .nh-kpi-label {
-            color: #94a3b8;
+            color: #6B7280;
             font-size: 0.74rem;
             font-weight: 700;
             text-transform: uppercase;
-            letter-spacing: 0.05em;
-            margin-bottom: 0.35rem;
+            letter-spacing: 0.04em;
+            margin-bottom: 0.3rem;
         }
         .nh-kpi-value {
-            color: #f8fafc;
-            font-size: 1.38rem;
+            color: #1F2937;
+            font-size: 1.32rem;
             font-weight: 700;
             line-height: 1.25;
             word-break: break-word;
         }
         .nh-kpi-sub {
-            color: #cbd5e1;
+            color: #6B7280;
             font-size: 0.78rem;
-            margin-top: 0.3rem;
+            margin-top: 0.25rem;
         }
 
         /* Section headers */
         .nh-section-header {
-            margin: 0.35rem 0 0.65rem 0;
+            margin: 0.25rem 0 0.6rem 0;
             padding-bottom: 0.35rem;
-            border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+            border-bottom: 1px solid #E5E7EB;
         }
         .nh-section-title {
-            font-size: 1.08rem;
+            color: #2B4C7E;
+            font-size: 1.04rem;
             font-weight: 700;
             letter-spacing: -0.01em;
             margin: 0;
         }
         .nh-section-sub {
-            font-size: 0.84rem;
-            opacity: 0.78;
-            margin: 0.18rem 0 0 0;
+            color: #6B7280;
+            font-size: 0.83rem;
+            margin: 0.16rem 0 0 0;
         }
 
-        /* Polished form and bordered container cards */
+        /* Clean flat cards, forms, and tables */
         div[data-testid="stForm"],
-        div[data-testid="stVerticalBlockBorderWrapper"] {
-            border-radius: 12px;
-            border-color: rgba(148, 163, 184, 0.28);
+        div[data-testid="stVerticalBlockBorderWrapper"],
+        div[data-testid="stDataFrame"] {
+            background-color: #FFFFFF;
+            border: 1px solid #E5E7EB;
+            border-radius: 6px;
+            box-shadow: none;
         }
 
-        /* Color-coded priority, status, urgency & officer badges */
+        /* Soft pastel priority, status, urgency & officer pills */
         .nh-badge-row {
             display: flex;
             flex-wrap: wrap;
             gap: 0.45rem;
             align-items: center;
-            margin: 0.3rem 0 0.85rem 0;
+            margin: 0.3rem 0 0.8rem 0;
         }
         .nh-badge {
             display: inline-flex;
             align-items: center;
-            padding: 0.26rem 0.72rem;
+            padding: 0.24rem 0.7rem;
             border-radius: 999px;
-            font-size: 0.76rem;
+            font-size: 0.75rem;
             font-weight: 700;
-            letter-spacing: 0.025em;
+            letter-spacing: 0.02em;
             border: 1px solid transparent;
         }
-        .nh-prio-critical {
-            background: rgba(220, 38, 38, 0.2);
-            color: #fecaca;
-            border-color: rgba(248, 113, 113, 0.5);
-        }
-        .nh-prio-high {
-            background: rgba(217, 119, 6, 0.2);
-            color: #fde68a;
-            border-color: rgba(251, 191, 36, 0.5);
-        }
-        .nh-prio-normal {
-            background: rgba(16, 185, 129, 0.18);
-            color: #a7f3d0;
-            border-color: rgba(52, 211, 153, 0.48);
-        }
-        .nh-status-submitted {
-            background: rgba(59, 130, 246, 0.2);
-            color: #bfdbfe;
-            border-color: rgba(96, 165, 250, 0.48);
-        }
-        .nh-status-investigating {
-            background: rgba(139, 92, 246, 0.2);
-            color: #ddd6fe;
-            border-color: rgba(167, 139, 250, 0.48);
-        }
-        .nh-status-action {
-            background: rgba(6, 182, 212, 0.2);
-            color: #a5f3fc;
-            border-color: rgba(34, 211, 238, 0.48);
-        }
-        .nh-status-closed {
-            background: rgba(16, 185, 129, 0.2);
-            color: #a7f3d0;
-            border-color: rgba(52, 211, 153, 0.48);
-        }
+        .nh-prio-critical,
         .nh-sla-overdue {
-            background: rgba(185, 28, 28, 0.26);
-            color: #fecaca;
-            border-color: rgba(248, 113, 113, 0.6);
+            background-color: #FEE2E2;
+            color: #991B1B;
+            border-color: #FECACA;
         }
+        .nh-prio-high,
+        .nh-status-investigating,
+        .nh-status-action,
+        .nh-status-submitted {
+            background-color: #FEF3C7;
+            color: #92400E;
+            border-color: #FDE68A;
+        }
+        .nh-prio-normal,
+        .nh-status-closed,
         .nh-sla-ontrack {
-            background: rgba(14, 116, 144, 0.22);
-            color: #bae6fd;
-            border-color: rgba(56, 189, 248, 0.45);
+            background-color: #DCFCE7;
+            color: #166534;
+            border-color: #BBF7D0;
         }
         .nh-officer-pill {
-            background: rgba(71, 85, 105, 0.35);
-            color: #e2e8f0;
-            border-color: rgba(148, 163, 184, 0.4);
+            background-color: #EFECE6;
+            color: #1F2937;
+            border-color: #E5E7EB;
         }
 
-        /* Segmented horizontal radio navigation bar */
+        /* Calm segmented horizontal radio navigation bar */
         div[data-testid="stRadio"] > div[role="radiogroup"] {
-            background: #0f172a;
-            border: 1px solid rgba(56, 189, 248, 0.26);
-            border-radius: 12px;
-            padding: 0.45rem 0.8rem;
+            background-color: #EFECE6;
+            border: 1px solid #E5E7EB;
+            border-radius: 6px;
+            padding: 0.4rem 0.75rem;
             gap: 0.9rem;
-            margin-bottom: 0.95rem;
+            margin-bottom: 0.85rem;
         }
         div[data-testid="stRadio"] > div[role="radiogroup"] label,
         div[data-testid="stRadio"] > div[role="radiogroup"] p {
-            color: #f1f5f9 !important;
+            color: #1F2937 !important;
             font-weight: 600 !important;
         }
 
-        /* Clean Streamlit tabs spacing */
+        /* Clean Streamlit tabs spacing & civic indigo active state */
         div[data-baseweb="tab-list"] {
             gap: 0.5rem;
-            margin-bottom: 0.75rem;
+            margin-bottom: 0.7rem;
+            border-bottom: 1px solid #E5E7EB;
         }
         button[data-baseweb="tab"] {
             padding: 0.45rem 1rem;
             font-weight: 600;
+            color: #6B7280;
+        }
+        button[data-baseweb="tab"][aria-selected="true"] {
+            color: #2B4C7E;
+            border-bottom-color: #2B4C7E;
         }
         </style>
         """,
@@ -409,6 +470,8 @@ def _init_session_state() -> None:
     """Ensure required session state keys exist."""
     defaults: dict[str, Any] = {
         "auth_user": None,
+        "auth_token": None,
+        "auth_verified_email": "",
         "login_email": "",
         "login_password": "",
         "draft_analysis": None,
@@ -421,6 +484,7 @@ def _init_session_state() -> None:
         "cit_raw_text": "",
         "police_nav": "Priority Cases Queue",
         "selected_case_id": None,
+        "police_review_open": False,
         "queue_table_version": 0,
     }
     for key, value in defaults.items():
@@ -441,8 +505,10 @@ def _fill_demo_police() -> None:
 
 
 def _logout() -> None:
-    """Clear active user session, query params, and transient draft data."""
+    """Clear active user session, auth token, query params, and transient draft data."""
     st.session_state["auth_user"] = None
+    st.session_state["auth_token"] = None
+    st.session_state["auth_verified_email"] = ""
     st.session_state["login_password"] = ""
     st.session_state["draft_analysis"] = None
     st.session_state["draft_inputs"] = None
@@ -453,11 +519,13 @@ def _logout() -> None:
     st.session_state.pop("pending_police_nav", None)
     st.session_state["police_nav"] = "Priority Cases Queue"
     st.session_state["selected_case_id"] = None
+    st.session_state["police_review_open"] = False
+    st.session_state.pop("police_flash_msg", None)
     st.query_params.pop("user", None)
 
 
 def _render_sidebar(val_accuracy: float) -> None:
-    """Render sidebar with ML Model Accuracy badge and active user session details."""
+    """Render sidebar with ML Model Accuracy badge and Switch Account / Logout button."""
     with st.sidebar:
         st.title("🛡️ NammaHelp")
         st.caption("Bengaluru AI Complaint & Triage System")
@@ -466,13 +534,19 @@ def _render_sidebar(val_accuracy: float) -> None:
 
         user = st.session_state.get("auth_user")
         if user:
+            verified_role = db.determine_role_from_email(user["email"])
             role_label = (
-                "Police Triage Portal" if user["role"] == "police" else "Citizen Portal"
+                "Police Triage Portal" if verified_role == "police" else "Citizen Portal"
             )
             st.markdown(f"**Signed in as**\n\n{user['name']}")
             st.caption(user["email"])
             st.info(f"Active Portal: **{role_label}**")
-            st.button("Logout", on_click=_logout, use_container_width=True)
+            st.button(
+                "Switch Account / Logout",
+                on_click=_logout,
+                use_container_width=True,
+                key="sidebar_logout",
+            )
         else:
             st.caption(
                 "Role routing is automatic based on your email domain "
@@ -536,11 +610,14 @@ def _render_login_screen() -> None:
                     if not auth_user:
                         st.error("Invalid email or password. Please verify your credentials or register a new account.")
                     else:
+                        verified_role = db.determine_role_from_email(auth_user["email"])
                         st.session_state["auth_user"] = {
                             "email": auth_user["email"],
                             "name": auth_user["full_name"],
-                            "role": auth_user["role"],
+                            "role": verified_role,
                         }
+                        st.session_state["auth_token"] = secrets.token_hex(16)
+                        st.session_state["auth_verified_email"] = auth_user["email"]
                         st.query_params["user"] = auth_user["email"]
                         st.rerun()
 
@@ -579,13 +656,11 @@ def _render_login_screen() -> None:
 
 
 def _priority_badge(priority: str) -> str:
-    """Return a color-coded emoji priority label."""
+    """Return a clean uppercase priority label."""
     upper = (priority or "NORMAL").upper()
-    if upper == "CRITICAL":
-        return "🔴 CRITICAL"
-    if upper == "HIGH":
-        return "🟡 HIGH"
-    return "🟢 NORMAL"
+    if upper in {"CRITICAL", "HIGH", "NORMAL"}:
+        return upper
+    return "NORMAL"
 
 
 def _render_audit_timeline(updates: list[dict[str, Any]]) -> None:
@@ -630,8 +705,8 @@ def _on_select_my_case() -> None:
 def _render_citizen_portal(user: dict[str, str]) -> None:
     """Render the Citizen Portal (compact side-by-side File a Complaint + Track Case)."""
     _render_banner(
-        "NammaHelp Citizen Portal",
-        f"Welcome, {user['name']} ({user['email']}) — Draft formal complaints and track live police updates.",
+        "NammaHelp — Civic Complaint & Legal Triage",
+        f"Welcome, {user['name']} — File complaints or track case updates.",
         "CITIZEN PORTAL",
     )
 
@@ -978,347 +1053,18 @@ def _render_citizen_portal(user: dict[str, str]) -> None:
 
 
 def _highlight_priority_rows(row: pd.Series) -> list[str]:
-    """Style CRITICAL and OVERDUE rows in the Police Priority Queue table."""
+    """Style CRITICAL, OVERDUE, and HIGH rows with calm pastel pills."""
     priority_val = str(row.get("Priority", ""))
     sla_val = str(row.get("SLA Status", ""))
-    if "CRITICAL" in priority_val:
-        return ["background-color: rgba(220, 38, 38, 0.18); font-weight: 600;"] * len(row)
-    if "OVERDUE" in sla_val:
-        return ["background-color: rgba(217, 119, 6, 0.18); font-weight: 600;"] * len(row)
+    if "CRITICAL" in priority_val or "OVERDUE" in sla_val:
+        return ["background-color: #FEE2E2; color: #991B1B; font-weight: 600;"] * len(row)
+    if "HIGH" in priority_val:
+        return ["background-color: #FEF3C7; color: #92400E; font-weight: 600;"] * len(row)
     return [""] * len(row)
 
 
-def _render_police_queue_tab(complaints: list[dict[str, Any]], now: datetime) -> None:
-    """Render View 1: Top KPI metrics and filterable Priority Cases Queue."""
-    enriched_rows: list[dict[str, Any]] = []
-    critical_count = 0
-    overdue_count = 0
-    pending_bns_count = 0
-
-    for item in complaints:
-        is_overdue, sla_label = _compute_sla_state(item, now)
-        is_open = item["status"] not in db.CLOSED_STATUSES
-        if item["priority"].upper() == "CRITICAL" and is_open:
-            critical_count += 1
-        if is_overdue:
-            overdue_count += 1
-        if item["verified_bns"] == "Pending Verification":
-            pending_bns_count += 1
-
-        enriched_rows.append(
-            {
-                "Tracking ID": item["tracking_id"],
-                "Priority": _priority_badge(item["priority"]),
-                "SLA Status": f"🔴 {sla_label}" if is_overdue else sla_label,
-                "Category": item["ai_category"],
-                "Assigned Officer": item.get("assigned_officer") or "Unassigned",
-                "Verified BNS": item["verified_bns"],
-                "Status": item["status"],
-                "SLA Deadline": item["sla_deadline"],
-                "Created At": item["created_at"],
-                "_raw_priority": item["priority"].upper(),
-                "_is_overdue": is_overdue,
-                "_location": item["location"],
-            }
-        )
-
-    _render_kpi_row(
-        [
-            {
-                "label": "Total Cases",
-                "value": str(len(complaints)),
-                "sub": "All logged complaints",
-                "accent": "sky",
-            },
-            {
-                "label": "Critical / Urgent (Open)",
-                "value": str(critical_count),
-                "sub": "24-hour escalation tier",
-                "accent": "critical",
-            },
-            {
-                "label": "Overdue SLA Cases",
-                "value": str(overdue_count),
-                "sub": "Past SLA deadline",
-                "accent": "amber",
-            },
-            {
-                "label": "Pending BNS Verification",
-                "value": str(pending_bns_count),
-                "sub": "Awaiting officer confirmation",
-                "accent": "emerald" if pending_bns_count == 0 else "slate",
-            },
-        ]
-    )
-
-    _render_section_header(
-        "Priority Triage Queue",
-        "Sorted with open CRITICAL and OVERDUE cases first. Click any row to open Case Review & Action.",
-    )
-    if not enriched_rows:
-        st.info("No complaints found in the system.")
-        return
-
-    with st.container(border=True):
-        f1, f2, f3, f4 = st.columns([1, 1, 1, 1.5], vertical_alignment="bottom")
-        with f1:
-            prio_filter = st.selectbox(
-                "Filter Priority",
-                options=["All", "CRITICAL", "HIGH", "NORMAL", "OVERDUE ONLY"],
-                key="queue_prio_filter",
-            )
-        with f2:
-            unique_statuses = ["All"] + sorted({row["Status"] for row in enriched_rows})
-            status_filter = st.selectbox(
-                "Filter Status",
-                options=unique_statuses,
-                key="queue_status_filter",
-            )
-        with f3:
-            unique_officers = ["All"] + sorted({row["Assigned Officer"] for row in enriched_rows})
-            officer_filter = st.selectbox(
-                "Filter Officer",
-                options=unique_officers,
-                key="queue_officer_filter",
-            )
-        with f4:
-            search_text = st.text_input(
-                "Search Tracking ID / Category / Location",
-                placeholder="e.g., NH-2026-1001 or Koramangala",
-                key="queue_search_text",
-            ).strip().lower()
-
-    filtered = enriched_rows
-    if prio_filter == "OVERDUE ONLY":
-        filtered = [r for r in filtered if r["_is_overdue"]]
-    elif prio_filter != "All":
-        filtered = [r for r in filtered if r["_raw_priority"] == prio_filter]
-
-    if status_filter != "All":
-        filtered = [r for r in filtered if r["Status"] == status_filter]
-    if officer_filter != "All":
-        filtered = [r for r in filtered if r["Assigned Officer"] == officer_filter]
-    if search_text:
-        filtered = [
-            r
-            for r in filtered
-            if search_text in r["Tracking ID"].lower()
-            or search_text in r["Category"].lower()
-            or search_text in r["_location"].lower()
-        ]
-
-    display_cols = [
-        "Tracking ID",
-        "Priority",
-        "SLA Status",
-        "Category",
-        "Assigned Officer",
-        "Verified BNS",
-        "Status",
-        "SLA Deadline",
-        "Created At",
-    ]
-    if not filtered:
-        st.info("No cases match the selected filters.")
-        return
-
-    st.caption(f"Showing **{len(filtered)}** of **{len(enriched_rows)}** complaints")
-    queue_df = pd.DataFrame(filtered)[display_cols]
-    styled_df = queue_df.style.apply(_highlight_priority_rows, axis=1)
-    selection_event = st.dataframe(
-        styled_df,
-        use_container_width=True,
-        hide_index=True,
-        on_select="rerun",
-        selection_mode="single-row",
-        key=f"police_queue_table_{st.session_state['queue_table_version']}",
-    )
-
-    if selection_event and selection_event.selection.rows:
-        row_idx = selection_event.selection.rows[0]
-        clicked_tracking_id = str(queue_df.iloc[row_idx]["Tracking ID"])
-        st.session_state["selected_case_id"] = clicked_tracking_id
-        st.session_state["pending_police_nav"] = "Case Review & Action"
-        st.session_state["queue_table_version"] += 1
-        st.rerun()
-
-
-def _render_police_review_tab(
-    complaints: list[dict[str, Any]],
-    user: dict[str, str],
-    now: datetime,
-) -> None:
-    """Render View 2: Dedicated Case Review & Append-Only Action workspace."""
-    if not complaints:
-        st.info("No complaints available for review.")
-        return
-
-    label_by_id = {
-        row["tracking_id"]: (
-            f"{row['tracking_id']} — [{row['priority']}] {row['ai_category']} "
-            f"({row['status']} | {row.get('assigned_officer') or 'Unassigned'})"
-        )
-        for row in complaints
-    }
-    tracking_ids = list(label_by_id.keys())
-    if st.session_state.get("selected_case_id") not in tracking_ids:
-        st.session_state["selected_case_id"] = tracking_ids[0]
-
-    selected_id = st.selectbox(
-        "Select Complaint by Tracking ID",
-        options=tracking_ids,
-        format_func=lambda tid: label_by_id[tid],
-        key="selected_case_id",
-    )
-
-    case = db.get_complaint_by_id(selected_id)
-    if not case:
-        st.error("Unable to load selected complaint.")
-        return
-
-    is_overdue, sla_label = _compute_sla_state(case, now)
-    triggers = ml._detect_danger_triggers(case["raw_text"])
-    current_officer = case.get("assigned_officer") or "Unassigned"
-
-    _render_case_badges(
-        case["priority"],
-        case["status"],
-        current_officer,
-        sla_label=sla_label,
-        is_overdue=is_overdue,
-    )
-
-    if triggers or case["priority"].upper() == "CRITICAL":
-        trigger_text = ", ".join(triggers) if triggers else "CRITICAL priority escalated"
-        st.error(f"🚨 **Danger Keyword Alert:** {trigger_text}")
-    if is_overdue:
-        st.warning(f"⏰ **SLA Overdue:** Deadline `{case['sla_deadline']}` — {sla_label}")
-
-    left_col, right_col = st.columns([1.15, 1])
-
-    with left_col:
-        with st.container(border=True):
-            _render_section_header("AI Triage Summary (Immutable)")
-            st.info(case["ai_summary"])
-
-        with st.container(border=True):
-            _render_audit_timeline(case.get("case_updates", []))
-
-        with st.container(border=True):
-            _render_section_header("Locked Citizen Record & Metadata (Immutable)")
-            d1, d2 = st.columns(2)
-            with d1:
-                st.markdown(f"**Citizen:** {case['citizen_name']}")
-                st.markdown(f"**Phone:** {case['phone']}")
-                st.markdown(f"**Location:** {case['location']}")
-                st.markdown(f"**Filed At:** `{case['created_at']}`")
-            with d2:
-                st.markdown(f"**AI Category:** {case['ai_category']}")
-                st.markdown(f"**AI Predicted BNS/IPC:** `{case['bns_ipc_code']}`")
-                st.markdown(f"**Verified BNS/IPC:** `{case['verified_bns']}`")
-                st.markdown(f"**SLA Deadline:** `{case['sla_deadline']}`")
-
-            st.text_area(
-                "Original Raw Citizen Complaint",
-                value=case["raw_text"],
-                height=105,
-                disabled=True,
-                key=f"raw_{case['tracking_id']}",
-            )
-            st.text_area(
-                "AI Formalized Complaint Draft",
-                value=case["formal_text"],
-                height=210,
-                disabled=True,
-                key=f"formal_{case['tracking_id']}",
-            )
-
-    with right_col:
-        with st.container(border=True):
-            _render_section_header(
-                "Assign Officer, Verify BNS/IPC & Append Finding",
-                "Append-only workspace: original citizen data and timestamps remain permanently locked.",
-            )
-
-            officer_roster = db.get_police_officers()
-            if current_officer not in officer_roster:
-                officer_roster.append(current_officer)
-
-            standard_bns_options = list(dict.fromkeys(ml.CATEGORY_TO_BNS_IPC.values()))
-            suggested_bns = (
-                case["verified_bns"]
-                if case["verified_bns"] != "Pending Verification"
-                else case["bns_ipc_code"]
-            )
-            bns_choices = [suggested_bns] + [
-                code for code in standard_bns_options if code != suggested_bns
-            ] + ["Custom / Manual Entry"]
-
-            status_options = list(POLICE_STATUS_OPTIONS)
-            if case["status"] not in status_options:
-                status_options.insert(0, case["status"])
-
-            with st.form(f"police_update_form_{case['tracking_id']}"):
-                selected_officer = st.selectbox(
-                    "Assign / Reassign Investigating Officer",
-                    options=officer_roster,
-                    index=officer_roster.index(current_officer),
-                )
-                selected_bns_choice = st.selectbox(
-                    "Verify / Confirm BNS & IPC Section",
-                    options=bns_choices,
-                    index=0,
-                )
-                custom_bns = st.text_input(
-                    "Custom BNS / IPC Override (used only if 'Custom / Manual Entry' is selected)",
-                    placeholder="e.g., BNS 309(6) | IPC 394",
-                )
-                new_status = st.selectbox(
-                    "Case Status",
-                    options=status_options,
-                    index=status_options.index(case["status"]),
-                )
-                finding_text = st.text_area(
-                    "Append New Investigation Finding / Action Taken *",
-                    height=140,
-                    placeholder="Enter spot inspection notes, FIR number, CCTV request, or action taken...",
-                )
-
-                submit_update = st.form_submit_button(
-                    "Verify, Assign & Append Update",
-                    type="primary",
-                    use_container_width=True,
-                )
-
-            if submit_update:
-                if selected_bns_choice == "Custom / Manual Entry":
-                    final_bns = custom_bns.strip()
-                    if not final_bns:
-                        st.error("Please enter a custom BNS / IPC section or pick one from the list.")
-                        st.stop()
-                else:
-                    final_bns = selected_bns_choice
-
-                if not finding_text.strip():
-                    st.error("Please enter investigation findings or update notes before appending.")
-                else:
-                    db.police_verify_and_update(
-                        tracking_id=case["tracking_id"],
-                        verified_bns=final_bns,
-                        new_status=new_status,
-                        finding_text=finding_text.strip(),
-                        officer_name=user["name"],
-                        assigned_officer=selected_officer,
-                    )
-                    st.success(
-                        f"Updated `{case['tracking_id']}` (Assigned: {selected_officer}) "
-                        "and appended audit log entry."
-                    )
-                    st.rerun()
-
-
 def _render_police_analytics_tab(now: datetime) -> None:
-    """Render View 3: Monthly Crime Analytics & Officer Workload Roster."""
+    """Render Monthly Crime Analytics & Officer Workload Roster."""
     stats = db.get_monthly_and_officer_stats()
     current_month = stats["current_month"]
     monthly_total = stats["monthly_total"]
@@ -1369,8 +1115,20 @@ def _render_police_analytics_tab(now: datetime) -> None:
                 cat_df = pd.DataFrame(monthly_by_cat).rename(
                     columns={"ai_category": "Crime Category", "case_count": "Cases"}
                 )
-                st.bar_chart(cat_df.set_index("Crime Category")["Cases"], use_container_width=True)
-                st.dataframe(cat_df, use_container_width=True, hide_index=True)
+                st.bar_chart(
+                    cat_df.set_index("Crime Category")["Cases"],
+                    color="#2B4C7E",
+                    use_container_width=True,
+                )
+                st.dataframe(
+                    cat_df,
+                    use_container_width=True,
+                    hide_index=True,
+                    column_config={
+                        "Crime Category": st.column_config.TextColumn("Crime Category", width="medium"),
+                        "Cases": st.column_config.NumberColumn("Cases", width="small"),
+                    },
+                )
             else:
                 st.info(f"No cases registered in {current_month} yet.")
 
@@ -1390,7 +1148,17 @@ def _render_police_analytics_tab(now: datetime) -> None:
                     }
                     for row in officer_summary
                 ]
-                st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
+                st.dataframe(
+                    pd.DataFrame(summary_rows),
+                    use_container_width=True,
+                    hide_index=True,
+                    column_config={
+                        "Officer": st.column_config.TextColumn("Officer", width="medium"),
+                        "Total Cases": st.column_config.NumberColumn("Total Cases", width="small"),
+                        "Open Cases": st.column_config.NumberColumn("Open Cases", width="small"),
+                        "Tracking IDs": st.column_config.TextColumn("Tracking IDs", width="medium"),
+                    },
+                )
             else:
                 st.info("No officer assignments recorded yet.")
 
@@ -1431,18 +1199,310 @@ def _render_police_analytics_tab(now: datetime) -> None:
                     "Category": row["ai_category"],
                     "Priority": _priority_badge(row["priority"]),
                     "Status": row["status"],
-                    "SLA Status": f"🔴 {sla_label}" if is_overdue else sla_label,
+                    "SLA Status": sla_label,
                     "Filed At": row["created_at"],
                 }
             )
 
         roster_df = pd.DataFrame(roster_rows)
         styled_roster = roster_df.style.apply(_highlight_priority_rows, axis=1)
-        st.dataframe(styled_roster, use_container_width=True, hide_index=True)
+        st.dataframe(
+            styled_roster,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Assigned Officer": st.column_config.TextColumn("Assigned Officer", width="medium"),
+                "Tracking ID": st.column_config.TextColumn("Tracking ID", width="medium"),
+                "Category": st.column_config.TextColumn("Category", width="medium"),
+                "Priority": st.column_config.TextColumn("Priority", width="small"),
+                "Status": st.column_config.TextColumn("Status", width="small"),
+                "SLA Status": st.column_config.TextColumn("SLA Status", width="medium"),
+                "Filed At": st.column_config.TextColumn("Filed At", width="medium"),
+            },
+        )
+
+
+def _default_police_status_index(current_status: str) -> int:
+    """Map any stored status cleanly onto Open / In Progress / Resolved."""
+    clean = (current_status or "").strip().lower()
+    if clean in {"resolved", "closed"}:
+        return 2
+    if clean in {"in progress", "under investigation", "action taken", "fir registered"}:
+        return 1
+    return 0
+
+
+def _open_case_review(tracking_id: str) -> None:
+    """Open the Case Action Panel at the top of the Police Portal for tracking_id."""
+    st.session_state["selected_case_id"] = tracking_id
+    st.session_state["police_review_open"] = True
+
+
+def _close_case_review() -> None:
+    """Return from Case Action Panel back to the Priority Triage Queue."""
+    st.session_state["police_review_open"] = False
+    st.session_state.pop("police_flash_msg", None)
+
+
+def _inline_pill_html(label: str, css_class: str) -> str:
+    """Return a compact inline pastel pill span."""
+    return f'<span class="nh-badge {css_class}">{html.escape(label)}</span>'
+
+
+def _render_police_case_action_panel(
+    complaints: list[dict[str, Any]],
+    enriched_rows: list[dict[str, Any]],
+    user: dict[str, str],
+    now: datetime,
+) -> None:
+    """Render the full-width 2-column Case Action Panel at the top with Back to Queue."""
+    top_back_col, top_select_col = st.columns([1.2, 3.2], vertical_alignment="bottom")
+    with top_back_col:
+        st.button(
+            "← Back to Queue",
+            on_click=_close_case_review,
+            use_container_width=True,
+            key="back_to_queue_btn",
+        )
+
+    ordered_ids = [r["Tracking ID"] for r in enriched_rows]
+    row_lookup = {r["Tracking ID"]: r for r in enriched_rows}
+    if st.session_state.get("selected_case_id") not in ordered_ids:
+        st.session_state["selected_case_id"] = ordered_ids[0]
+
+    with top_select_col:
+        selected_id = st.selectbox(
+            "Active Case",
+            options=ordered_ids,
+            format_func=lambda tid: (
+                f"{tid} — [{row_lookup[tid]['Priority']}] {row_lookup[tid]['Category']} "
+                f"({row_lookup[tid]['Status']} | {row_lookup[tid]['Assigned Officer']})"
+            ),
+            key="selected_case_id",
+            label_visibility="collapsed",
+        )
+
+    if st.session_state.get("police_flash_msg"):
+        st.success(st.session_state.pop("police_flash_msg"))
+
+    case = db.get_complaint_by_id(selected_id)
+    if not case:
+        st.error("Unable to load selected complaint.")
+        return
+
+    is_overdue, sla_label = _compute_sla_state(case, now)
+    triggers = ml._detect_danger_triggers(case["raw_text"])
+    current_officer = case.get("assigned_officer") or "Unassigned"
+
+    _render_case_badges(
+        case["priority"],
+        case["status"],
+        current_officer,
+        sla_label=sla_label,
+        is_overdue=is_overdue,
+    )
+
+    left_col, right_col = st.columns([1.05, 1], gap="medium")
+
+    with left_col:
+        with st.container(border=True):
+            _render_section_header(
+                f"Case {case['tracking_id']} — Details & History",
+                f"Filed: {case['created_at']} · SLA Deadline: {case['sla_deadline']}",
+            )
+            if triggers or case["priority"].upper() == "CRITICAL":
+                trigger_text = ", ".join(triggers) if triggers else "CRITICAL priority"
+                st.error(f"Danger Alert: {trigger_text}")
+            elif is_overdue:
+                st.warning(f"SLA Overdue: `{case['sla_deadline']}` ({sla_label})")
+
+            m1, m2 = st.columns(2)
+            with m1:
+                st.markdown(f"**Citizen:** {case['citizen_name']}")
+                st.markdown(f"**Phone:** {case['phone']}")
+                st.markdown(f"**Location:** {case['location']}")
+            with m2:
+                st.markdown(f"**ML Category:** {case['ai_category']}")
+                st.markdown(f"**ML BNS / IPC:** `{case['bns_ipc_code']}`")
+                st.markdown(f"**Verified BNS / IPC:** `{case['verified_bns']}`")
+
+            st.info(f"**AI Summary:** {case['ai_summary']}")
+
+            updates = case.get("case_updates", [])
+            t_formal, t_raw, t_audit = st.tabs(
+                ["Formal Draft", "Raw Statement", f"Audit Log ({len(updates)})"]
+            )
+            with t_formal:
+                st.text_area(
+                    "AI Formalized Draft (Immutable)",
+                    value=case["formal_text"],
+                    height=135,
+                    disabled=True,
+                    key=f"formal_{case['tracking_id']}",
+                    label_visibility="collapsed",
+                )
+            with t_raw:
+                st.text_area(
+                    "Original Raw Statement (Immutable)",
+                    value=case["raw_text"],
+                    height=135,
+                    disabled=True,
+                    key=f"raw_{case['tracking_id']}",
+                    label_visibility="collapsed",
+                )
+            with t_audit:
+                if not updates:
+                    st.info("No audit entries recorded yet.")
+                else:
+                    for entry in updates:
+                        st.markdown(
+                            f"**{entry['updated_by']}** · `{entry['timestamp']}`  \n"
+                            f"{entry['update_text']}"
+                        )
+
+    with right_col:
+        with st.container(border=True):
+            _render_section_header(
+                "Case Action Panel",
+                "Verify BNS/IPC, assign a KSP duty officer, and save updates to nammahelp.db.",
+            )
+
+            officer_roster = db.get_police_officers()
+            if user["name"] not in officer_roster:
+                officer_roster.append(user["name"])
+            if current_officer not in officer_roster:
+                officer_roster.append(current_officer)
+
+            standard_bns_options = list(dict.fromkeys(ml.CATEGORY_TO_BNS_IPC.values()))
+            suggested_bns = (
+                case["verified_bns"]
+                if case["verified_bns"] != "Pending Verification"
+                else case["bns_ipc_code"]
+            )
+            bns_choices = [suggested_bns] + [
+                code for code in standard_bns_options if code != suggested_bns
+            ] + ["Custom / Manual Entry"]
+
+            category_override_opts = [
+                f"Keep ML ({case['ai_category']})"
+            ] + list(ml.CATEGORY_TO_BNS_IPC.keys())
+            priority_override_opts = [
+                f"Keep ({case['priority'].upper()})",
+                "CRITICAL",
+                "HIGH",
+                "NORMAL",
+            ]
+
+            with st.form(f"police_update_form_{case['tracking_id']}", border=False):
+                r1_c1, r1_c2 = st.columns(2)
+                with r1_c1:
+                    selected_bns_choice = st.selectbox(
+                        "Verified BNS / IPC Section",
+                        options=bns_choices,
+                        index=0,
+                    )
+                with r1_c2:
+                    selected_officer = st.selectbox(
+                        "Assign Officer",
+                        options=officer_roster,
+                        index=officer_roster.index(current_officer),
+                    )
+
+                r2_c1, r2_c2 = st.columns(2)
+                with r2_c1:
+                    override_category = st.selectbox(
+                        "Override Category / Priority",
+                        options=category_override_opts,
+                        index=0,
+                    )
+                with r2_c2:
+                    override_priority = st.selectbox(
+                        "Priority Override",
+                        options=priority_override_opts,
+                        index=0,
+                    )
+
+                r3_c1, r3_c2 = st.columns(2)
+                with r3_c1:
+                    new_status = st.selectbox(
+                        "Case Status",
+                        options=POLICE_STATUS_OPTIONS,
+                        index=_default_police_status_index(case["status"]),
+                    )
+                with r3_c2:
+                    custom_bns = st.text_input(
+                        "Custom BNS / IPC (Optional)",
+                        placeholder="Used if Custom selected",
+                    )
+
+                finding_text = st.text_area(
+                    "Action Notes",
+                    height=75,
+                    placeholder="Enter inspection notes, FIR reference, or action taken...",
+                )
+
+                submit_update = st.form_submit_button(
+                    "Save Verification & Update",
+                    type="primary",
+                    use_container_width=True,
+                )
+
+            if submit_update:
+                if selected_bns_choice == "Custom / Manual Entry":
+                    final_bns = custom_bns.strip()
+                    if not final_bns:
+                        st.error("Please enter a custom BNS / IPC section.")
+                        st.stop()
+                elif custom_bns.strip():
+                    final_bns = custom_bns.strip()
+                elif not override_category.startswith("Keep ML"):
+                    mapped_bns = ml.CATEGORY_TO_BNS_IPC.get(
+                        override_category, selected_bns_choice
+                    )
+                    final_bns = (
+                        mapped_bns
+                        if selected_bns_choice == suggested_bns
+                        else selected_bns_choice
+                    )
+                else:
+                    final_bns = selected_bns_choice
+
+                override_notes: list[str] = []
+                if selected_officer != current_officer:
+                    override_notes.append(f"Assigned Officer: {selected_officer}")
+                if not override_category.startswith("Keep ML"):
+                    override_notes.append(f"Category Override: {override_category}")
+                if not override_priority.startswith("Keep ("):
+                    override_notes.append(f"Priority Override: {override_priority}")
+
+                clean_note = finding_text.strip()
+                if override_notes and clean_note:
+                    combined_finding = f"[{'; '.join(override_notes)}] {clean_note}"
+                elif override_notes:
+                    combined_finding = (
+                        f"[{'; '.join(override_notes)}] Status set to '{new_status}'; "
+                        f"Verified BNS/IPC: '{final_bns}'."
+                    )
+                else:
+                    combined_finding = clean_note
+
+                db.police_verify_and_update(
+                    tracking_id=case["tracking_id"],
+                    verified_bns=final_bns,
+                    new_status=new_status,
+                    finding_text=combined_finding,
+                    officer_name=f"{user['name']} ({user['email']})",
+                    assigned_officer=selected_officer,
+                )
+                st.session_state["police_flash_msg"] = (
+                    f"Saved update for `{case['tracking_id']}` "
+                    f"(Status: {new_status} | Assigned: {selected_officer})."
+                )
+                st.rerun()
 
 
 def _render_police_portal(user: dict[str, str]) -> None:
-    """Render the stateful multi-view Police Triage Portal."""
+    """Render the zero-scroll tabbed Police Triage Portal."""
     _render_banner(
         "NammaHelp Police Triage & Command Portal",
         f"Officer on Duty: {user['name']} ({user['email']}) — Prioritized triage, BNS verification & audit trail.",
@@ -1452,49 +1512,233 @@ def _render_police_portal(user: dict[str, str]) -> None:
     complaints = db.get_all_complaints()
     now = datetime.now()
 
-    if "pending_police_nav" in st.session_state:
-        st.session_state["police_nav"] = st.session_state.pop("pending_police_nav")
+    tab_queue, tab_analytics = st.tabs(["Active Triage Queue", "Monthly & Officer Analytics"])
 
-    active_view = st.radio(
-        "Police Portal Navigation",
-        options=[
-            "Priority Cases Queue",
-            "Case Review & Action",
-            "Monthly & Officer Analytics",
-        ],
-        horizontal=True,
-        label_visibility="collapsed",
-        key="police_nav",
-    )
+    with tab_queue:
+        enriched_rows: list[dict[str, Any]] = []
+        open_count = 0
+        overdue_count = 0
+        resolved_count = 0
 
-    if active_view == "Priority Cases Queue":
-        _render_police_queue_tab(complaints, now)
-    elif active_view == "Case Review & Action":
-        _render_police_review_tab(complaints, user, now)
-    else:
+        for item in complaints:
+            is_overdue, sla_label = _compute_sla_state(item, now)
+            is_open = item["status"] not in db.CLOSED_STATUSES
+            if is_open:
+                open_count += 1
+            else:
+                resolved_count += 1
+            if is_overdue:
+                overdue_count += 1
+
+            searchable_blob = " ".join(
+                [
+                    str(item.get("tracking_id", "")),
+                    str(item.get("citizen_name", "")),
+                    str(item.get("citizen_email", "")),
+                    str(item.get("ai_category", "")),
+                    str(item.get("raw_text", "")),
+                    str(item.get("ai_summary", "")),
+                    str(item.get("location", "")),
+                    str(item.get("bns_ipc_code", "")),
+                    str(item.get("verified_bns", "")),
+                ]
+            ).lower()
+
+            enriched_rows.append(
+                {
+                    "Tracking ID": item["tracking_id"],
+                    "Priority": _priority_badge(item["priority"]),
+                    "SLA Status": sla_label,
+                    "Category": item["ai_category"],
+                    "Assigned Officer": item.get("assigned_officer") or "Unassigned",
+                    "Verified BNS": item["verified_bns"],
+                    "Status": item["status"],
+                    "SLA Deadline": item["sla_deadline"],
+                    "_raw_priority": item["priority"].upper(),
+                    "_is_overdue": is_overdue,
+                    "_is_open": is_open,
+                    "_search_blob": searchable_blob,
+                }
+            )
+
+        prio_rank = {"CRITICAL": 0, "HIGH": 1, "NORMAL": 2}
+        enriched_rows.sort(
+            key=lambda r: (
+                0 if r["_is_overdue"] else 1,
+                0 if r["_is_open"] else 1,
+                prio_rank.get(r["_raw_priority"], 3),
+                r["SLA Deadline"],
+            )
+        )
+
+        # If officer clicked "Review" on a case, open Case Action Panel at the top (zero scrolling)
+        if st.session_state.get("police_review_open") and enriched_rows:
+            _render_police_case_action_panel(complaints, enriched_rows, user, now)
+        else:
+            # Top KPI Row (4 compact cards)
+            _render_kpi_row(
+                [
+                    {
+                        "label": "Total Complaints",
+                        "value": str(len(complaints)),
+                        "sub": "All registered cases",
+                        "accent": "sky",
+                    },
+                    {
+                        "label": "Open / Pending",
+                        "value": str(open_count),
+                        "sub": "Active triage caseload",
+                        "accent": "amber",
+                    },
+                    {
+                        "label": "Overdue SLA",
+                        "value": str(overdue_count),
+                        "sub": "Past SLA deadline",
+                        "accent": "critical",
+                    },
+                    {
+                        "label": "Resolved",
+                        "value": str(resolved_count),
+                        "sub": "Closed / completed",
+                        "accent": "emerald",
+                    },
+                ]
+            )
+
+            if not enriched_rows:
+                st.info(
+                    "No complaints have been submitted yet. File a complaint from the Citizen Portal to begin triage."
+                )
+            else:
+                # Top Search & Filter Bar
+                with st.container(border=True):
+                    s_col, f1, f2, f3 = st.columns([1.8, 1, 1, 1], vertical_alignment="bottom")
+                    with s_col:
+                        search_query = st.text_input(
+                            "Search by Tracking ID, Citizen, Keyword, or Category",
+                            placeholder="e.g., NH-2026-, Rahul, knife, Indiranagar...",
+                            key="queue_search_text",
+                        ).strip().lower()
+                    with f1:
+                        unique_statuses = ["All"] + sorted({row["Status"] for row in enriched_rows})
+                        status_filter = st.selectbox(
+                            "Status",
+                            options=unique_statuses,
+                            key="queue_status_filter",
+                        )
+                    with f2:
+                        prio_filter = st.selectbox(
+                            "Priority",
+                            options=["All", "CRITICAL", "HIGH", "NORMAL", "OVERDUE ONLY"],
+                            key="queue_prio_filter",
+                        )
+                    with f3:
+                        unique_categories = ["All"] + sorted({row["Category"] for row in enriched_rows})
+                        category_filter = st.selectbox(
+                            "Category",
+                            options=unique_categories,
+                            key="queue_category_filter",
+                        )
+
+                filtered = enriched_rows
+                if search_query:
+                    filtered = [
+                        r
+                        for r in filtered
+                        if all(tok in r["_search_blob"] for tok in search_query.split())
+                    ]
+                if status_filter != "All":
+                    filtered = [r for r in filtered if r["Status"] == status_filter]
+                if prio_filter == "OVERDUE ONLY":
+                    filtered = [r for r in filtered if r["_is_overdue"]]
+                elif prio_filter != "All":
+                    filtered = [r for r in filtered if r["_raw_priority"] == prio_filter]
+                if category_filter != "All":
+                    filtered = [r for r in filtered if r["Category"] == category_filter]
+
+                with st.container(border=True):
+                    _render_section_header(
+                        "Priority Triage Queue",
+                        f"Showing {len(filtered)} of {len(enriched_rows)} complaints · Overdue SLA cases appear first.",
+                    )
+                    if not filtered:
+                        st.info("No complaints match the current search or filters.")
+                    else:
+                        col_widths = [1.1, 0.85, 1.15, 1.55, 1.25, 0.95, 0.75]
+                        h_cols = st.columns(col_widths, vertical_alignment="center")
+                        headers = [
+                            "Tracking ID",
+                            "Priority",
+                            "SLA Status",
+                            "Category",
+                            "Assigned Officer",
+                            "Status",
+                            "Action",
+                        ]
+                        for col_obj, label in zip(h_cols, headers):
+                            col_obj.markdown(f"**{label}**")
+                        st.divider()
+
+                        for row in filtered:
+                            r_cols = st.columns(col_widths, vertical_alignment="center")
+                            prio_cls = _priority_css_class(row["_raw_priority"])
+                            sla_cls = "nh-sla-overdue" if row["_is_overdue"] else "nh-sla-ontrack"
+                            status_cls = _status_css_class(row["Status"])
+
+                            r_cols[0].markdown(f"`{row['Tracking ID']}`")
+                            r_cols[1].markdown(
+                                _inline_pill_html(row["Priority"], prio_cls),
+                                unsafe_allow_html=True,
+                            )
+                            r_cols[2].markdown(
+                                _inline_pill_html(row["SLA Status"], sla_cls),
+                                unsafe_allow_html=True,
+                            )
+                            r_cols[3].write(row["Category"])
+                            r_cols[4].write(row["Assigned Officer"])
+                            r_cols[5].markdown(
+                                _inline_pill_html(row["Status"], status_cls),
+                                unsafe_allow_html=True,
+                            )
+                            r_cols[6].button(
+                                "Review",
+                                key=f"review_btn_{row['Tracking ID']}",
+                                on_click=_open_case_review,
+                                args=(row["Tracking ID"],),
+                                use_container_width=True,
+                            )
+
+    with tab_analytics:
         _render_police_analytics_tab(now)
 
 
 def _restore_session_from_query_params() -> None:
-    """Restore logged-in user session from st.query_params on browser refresh (F5)."""
+    """Restore session from ?user= only if a valid authenticated token exists in session_state."""
     if st.session_state.get("auth_user") is not None:
         return
     saved_email = str(st.query_params.get("user", "")).strip().lower()
     if not saved_email:
         return
+    has_valid_token = bool(st.session_state.get("auth_token")) and (
+        st.session_state.get("auth_verified_email") == saved_email
+    )
+    if not has_valid_token:
+        st.query_params.pop("user", None)
+        return
     restored = db.get_user_by_email(saved_email)
     if restored:
+        verified_role = db.determine_role_from_email(restored["email"])
         st.session_state["auth_user"] = {
             "email": restored["email"],
             "name": restored["full_name"],
-            "role": restored["role"],
+            "role": verified_role,
         }
     else:
         st.query_params.pop("user", None)
 
 
 def main() -> None:
-    """Initialize DB, load cached ML model, and route user based on email domain."""
+    """Initialize DB, load cached ML model, and route user based on verified email domain."""
     _inject_custom_css()
     db.init_db()
     _, val_accuracy = load_cached_model()
@@ -1507,10 +1751,11 @@ def main() -> None:
         _render_login_screen()
         return
 
-    if user["role"] == "police":
+    verified_role = db.determine_role_from_email(user["email"])
+    if verified_role == "police" and user.get("role") == "police":
         _render_police_portal(user)
     else:
-        _render_citizen_portal(user)
+        _render_citizen_portal({**user, "role": "citizen"})
 
 
 if __name__ == "__main__":
